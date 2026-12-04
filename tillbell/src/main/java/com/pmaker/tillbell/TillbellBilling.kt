@@ -51,7 +51,8 @@ internal class TillbellBilling(
                 productsById[plan.productId]?.basePlanOffer(plan.basePlanId)?.let { offer ->
                     // The regular price is the last pricing phase; earlier ones are introductory.
                     val regularPhase = offer.pricingPhases.pricingPhaseList.last()
-                    PricedPlan(plan.productId, plan.basePlanId, regularPhase.formattedPrice)
+                    val offer = pricedOffer(productsById[plan.productId], plan)
+                    PricedPlan(plan.productId, plan.basePlanId, regularPhase.formattedPrice, offer)
                 }
             }
         return ProductsReply(QueryResult.OK, products = priced)
@@ -77,12 +78,21 @@ internal class TillbellBilling(
         val (queried, details) = withConnection { client.queryProductDetails(listOf(request.productId)) }
         if (queried.responseCode != BillingResponseCode.OK) return failedPurchase(queried)
         val product = details.orEmpty().firstOrNull { it.productId == request.productId }
-        val offer =
+        val basePlan =
             product?.basePlanOffer(request.basePlanId)
                 ?: return PurchaseReply(
                     PurchaseResult.ERROR,
                     message = "Unknown product or base plan: ${request.productId}/${request.basePlanId}",
                 )
+        // An offer that is gone never falls back to the base plan: the customer would pay full price
+        // after being shown the discount.
+        val offer =
+            if (request.offerId == null) {
+                basePlan
+            } else {
+                product.discountOffer(basePlan.basePlanId, request.offerId)
+                    ?: return PurchaseReply(PurchaseResult.UNAVAILABLE, message = OFFER_NOT_FOUND_MESSAGE)
+            }
 
         val currentActivity =
             activity() ?: return PurchaseReply(PurchaseResult.ERROR, message = "No activity to show the purchase sheet")
@@ -102,6 +112,12 @@ internal class TillbellBilling(
         }
         return pending.reply.await() ?: lookUpReplacement(pending)
     }
+
+    /**
+     * Google Play takes subscription codes in its own purchase sheet, so there is no native
+     * code to redeem on Android.
+     */
+    fun redeemCode(): RedeemReply = RedeemReply(RedeemResult.UNAVAILABLE)
 
     /** Subscription purchases of the device's Google account, for the server to check. */
     suspend fun restore(): RestoreReply {
@@ -274,11 +290,34 @@ internal class TillbellBilling(
     }
 }
 
-// Base plans are the offers without an offer id. Other offers (free trials, promotions) are
-// not part of the v0.1 contract, so the paywall sells and prices base plans only.
+// Base plans are the offers without an offer id.
 private fun ProductDetails.basePlanOffer(basePlanId: String?): SubscriptionOfferDetails? {
     val basePlans = subscriptionOfferDetails.orEmpty().filter { it.offerId == null }
     return if (basePlanId == null) basePlans.singleOrNull() else basePlans.firstOrNull { it.basePlanId == basePlanId }
+}
+
+// The offer of a base plan with this id, or null.
+private fun ProductDetails.discountOffer(
+    basePlanId: String,
+    offerId: String,
+): SubscriptionOfferDetails? =
+    subscriptionOfferDetails
+        .orEmpty()
+        .firstOrNull { it.basePlanId == basePlanId && it.offerId == offerId }
+
+// The requested offer's first phase, when it is a discount that ends: a phase that recurs forever is
+// the regular price, not a discount. Pricing phases are listed in order of application.
+private fun pricedOffer(
+    product: ProductDetails?,
+    plan: Plan,
+): PricedOffer? {
+    val offerId = plan.offerId ?: return null
+    val basePlan = product?.basePlanOffer(plan.basePlanId) ?: return null
+    val discount = product.discountOffer(basePlan.basePlanId, offerId) ?: return null
+    val phase = discount.pricingPhases.pricingPhaseList.firstOrNull() ?: return null
+    if (phase.recurrenceMode == ProductDetails.RecurrenceMode.INFINITE_RECURRING) return null
+    // A one-time phase reports 0 cycles but is charged once.
+    return PricedOffer(offerId, phase.formattedPrice, phase.billingCycleCount.coerceAtLeast(1))
 }
 
 private fun failedPurchase(result: BillingResult): PurchaseReply =
@@ -329,4 +368,5 @@ private fun describe(result: BillingResult): String {
     return if (result.debugMessage.isNullOrEmpty()) name else "$name: ${result.debugMessage}"
 }
 
+private const val OFFER_NOT_FOUND_MESSAGE = "offer_not_found"
 private const val NO_PURCHASE_MESSAGE = "Google Play returned no purchase"

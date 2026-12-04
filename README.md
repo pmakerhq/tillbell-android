@@ -13,8 +13,9 @@ Your paywall is a normal server-rendered Rails page, with the `tillbell` Stimulu
 1. look up the localized price of each plan shown on the paywall (`products`);
 2. open the Google Play purchase sheet for the selected product and base plan, tagged with the identifier created by Rails (`obfuscatedAccountId`), including plan changes (`purchase`);
 3. list the subscriptions Google Play knows for the device's account (`restore`);
-4. open the Play Store page where the customer manages the subscription (`manage`).
-5. run a Google Play [external offer](https://support.google.com/googleplay/android-developer/answer/14372887) in the European Economic Area: check that the customer may use it, get a fresh external transaction token, and let Google Play show its information screen and open the web checkout (`externalOffer`).
+4. open the Play Store page where the customer manages the subscription (`manage`);
+5. run a Google Play [external offer](https://support.google.com/googleplay/android-developer/answer/14372887) in the European Economic Area: check that the customer may use it, get a fresh external transaction token, and let Google Play show its information screen and open the web checkout (`externalOffer`);
+6. answer `redeemCode`, which is `unavailable` on Android.
 
 The page then posts the purchase token to your Rails app, which verifies it with Google, acknowledges it and unlocks the subscription. All business logic (who is subscribed, until when, in which state) stays in Rails.
 
@@ -37,7 +38,7 @@ Tillbell is published to Maven Central as `dev.pmaker:tillbell`. With `mavenCent
 
 ```kotlin
 dependencies {
-    implementation("dev.pmaker:tillbell:0.2.0")
+    implementation("dev.pmaker:tillbell:0.3.0")
 }
 ```
 
@@ -70,7 +71,8 @@ Only your own pages can start a purchase: Hotwire Native (1.4 and later, which T
 
 - **The server decides.** The component reports what Google Play says and nothing else. It never acknowledges a purchase (the server does, after verifying it) and never derives an identifier on the device: `obfuscatedAccountId` is passed to Play unchanged, and no obfuscated profile id is set.
 - **Prices come from Google Play**: the `formattedPrice` of the base plan's regular pricing phase in `ProductDetails`. Plans Play does not know are left out of the reply, and the page disables them.
-- **Base plans only.** v0.1 sells and prices base plans; other offers (free trials, promotions) are not used.
+- **Base plans, and the offer the page names.** Without an `offerId`, a plan is the base plan. With one, `products` adds `offer` to the plan when the base plan has an offer with that id: the `formattedPrice` of the offer's first pricing phase and its `billingCycleCount` as `periods` (an offer whose first phase recurs forever is no discount and gets no `offer`; one that is missing gets none either, never an error). `purchase` buys the offer whose `basePlanId` and `offerId` both match, with its offer token. If it is not found the reply is `unavailable` with the message `offer_not_found`: the component never falls back to the base plan, so the customer never pays full price after seeing a discount. The Apple-only `promotionalOffer` of `purchase` is ignored.
+- **Promo codes** are typed by the customer in the Google Play purchase sheet, so `redeemCode` always replies `unavailable`.
 - **Plan changes** pass the old purchase token and the replacement mode chosen by the server to `SubscriptionUpdateParams`. The component never picks a replacement mode (Google recommends `CHARGE_PRORATED_PRICE` for an upgrade and `DEFERRED` for a downgrade; see the plan changes section of [The paywall](https://github.com/pmakerhq/tillbell-rails#the-paywall) in tillbell-rails). A plan change can succeed without its new purchase in the result of the purchase sheet. Google's documentation says a replacement gets a new purchase token, a deferred one included, and that the pending change is reported on it. The component then asks Google Play for the purchases of the account and replies with the new one, never with the purchase being replaced: the purchase of the requested product, or of the product being replaced (a deferred replacement stays associated with it until the renewal), and only the other purchase if the replaced one is no longer listed. If Google Play lists no such purchase, or several that cannot be told apart, the reply is an `error`, so the page never shows a plan change that did not happen. What Google Play delivers for a deferred change is not documented in detail: try it with a license tester. Without a plan change, a result with no purchase is an `error`.
 - **Pending purchases** are enabled, as Google Play requires.
 - **External offers** use the billing program API of the Play Billing Library (`BillingProgram.EXTERNAL_OFFER`), enabled on the component's `BillingClient`. An app not enrolled in the program behaves as before: `availability` replies `unavailable` and the page keeps the in-app purchase. `launch` accepts `https` links only and never opens them itself: Google Play shows its information screen, then opens the link in the browser (`LINK_TO_DIGITAL_CONTENT_OFFER`, `LAUNCH_IN_EXTERNAL_BROWSER_OR_APP`). The token is created fresh for every checkout and passed to the server, which reports the payment to Google with it.

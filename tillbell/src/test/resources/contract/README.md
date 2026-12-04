@@ -13,3 +13,8 @@ Record the tillbell-rails release that ships them here once it is tagged.
 The unit tests validate every reply the component builds against these schemas. To update the
 contract, copy the `contract/` directory of a newer tillbell-rails release here and update the
 version above.
+
+The offer fields of `products` and `purchase` and the `redeemCode` message (`redeemCode.*.json`,
+`*offer*` examples) are newer too: they were copied from the tillbell-rails working tree of
+the promotional offers change, before its release. Record the release that ships them here
+once it is tagged.
