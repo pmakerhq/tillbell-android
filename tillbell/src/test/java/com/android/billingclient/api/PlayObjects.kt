@@ -5,11 +5,15 @@ package com.android.billingclient.api
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** A subscription offer for [productDetails]: a base plan when [offerId] is null. */
+/**
+ * A subscription offer for [productDetails]: a base plan when [offerId] is null. Every phase but
+ * the last lasts [discountCycles] billing periods; the last one recurs forever, like Play's.
+ */
 data class TestOffer(
     val basePlanId: String,
     val formattedPrices: List<String>,
     val offerId: String? = null,
+    val discountCycles: Int = 1,
     val offerToken: String = "token-$basePlanId-${offerId ?: "base"}",
 )
 
@@ -29,14 +33,15 @@ fun productDetails(
                     .put(
                         "pricingPhases",
                         JSONArray(
-                            offer.formattedPrices.map { price ->
+                            offer.formattedPrices.mapIndexed { index, price ->
+                                val last = index == offer.formattedPrices.lastIndex
                                 JSONObject()
                                     .put("formattedPrice", price)
                                     .put("priceAmountMicros", 0)
                                     .put("priceCurrencyCode", "EUR")
                                     .put("billingPeriod", "P1M")
-                                    .put("billingCycleCount", 0)
-                                    .put("recurrenceMode", 1)
+                                    .put("billingCycleCount", if (last) 0 else offer.discountCycles)
+                                    .put("recurrenceMode", if (last) 1 else 2)
                             },
                         ),
                     )

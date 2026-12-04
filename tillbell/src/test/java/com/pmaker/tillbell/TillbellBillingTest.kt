@@ -149,6 +149,58 @@ class TillbellBillingTest {
         }
 
     @Test
+    fun `a requested offer is priced with its first discounted phase and its number of periods`() =
+        runTest {
+            val promo =
+                productDetails("pro", TestOffer("monthly", listOf("€4.99")), TestOffer("monthly", listOf("€2.99", "€4.99"), "ODD40", 3))
+            client.productDetailsResults += billingResult(BillingResponseCode.OK) to listOf(promo)
+
+            val reply = billing.products(listOf(Plan("pro", "monthly", "ODD40"), Plan("pro", "monthly")))
+
+            assertEquals(
+                listOf(
+                    PricedPlan("pro", "monthly", "€4.99", PricedOffer("ODD40", "€2.99", 3)),
+                    PricedPlan("pro", "monthly", "€4.99"),
+                ),
+                reply.products,
+            )
+        }
+
+    @Test
+    fun `a missing offer leaves the plan priced without an offer, never an error`() =
+        runTest {
+            client.productDetailsResults += billingResult(BillingResponseCode.OK) to listOf(premium)
+
+            val reply = billing.products(listOf(Plan("premium", "monthly", "gone"), Plan("premium", "yearly", "trial")))
+
+            assertEquals(
+                listOf(PricedPlan("premium", "monthly", "€4.99"), PricedPlan("premium", "yearly", "€49.99")),
+                reply.products,
+            )
+        }
+
+    @Test
+    fun `an offer of another base plan is not the requested offer`() =
+        runTest {
+            client.productDetailsResults += billingResult(BillingResponseCode.OK) to listOf(premium)
+
+            // premium has the "trial" offer on monthly only.
+            assertEquals(
+                listOf(PricedPlan("premium", "yearly", "€49.99")),
+                billing.products(listOf(Plan("premium", "yearly", "trial"))).products,
+            )
+        }
+
+    @Test
+    fun `an offer whose first phase recurs forever is no discount`() =
+        runTest {
+            val flat = productDetails("pro", TestOffer("monthly", listOf("€4.99")), TestOffer("monthly", listOf("€4.99"), "same"))
+            client.productDetailsResults += billingResult(BillingResponseCode.OK) to listOf(flat)
+
+            assertEquals(listOf(PricedPlan("pro", "monthly", "€4.99")), billing.products(listOf(Plan("pro", "monthly", "same"))).products)
+        }
+
+    @Test
     fun `an empty request does not call Play`() =
         runTest {
             assertEquals(ProductsReply(QueryResult.OK, products = emptyList()), billing.products(emptyList()))
@@ -395,6 +447,56 @@ class TillbellBillingTest {
 
             assertEquals(PurchaseReply(PurchaseResult.ERROR, message = "Unknown product or base plan: premium/weekly"), reply)
             assertTrue(client.launchedFlows.isEmpty())
+        }
+
+    @Test
+    fun `an offer id launches the offer token of that base plan and offer`() =
+        runTest {
+            val reply = startPurchase(monthly.copy(offerId = "trial"))
+            billing.onPurchasesUpdated(billingResult(BillingResponseCode.OK), listOf(purchase("premium", "token-1")))
+
+            assertEquals(PurchaseResult.PURCHASED, reply.await().result)
+            assertEquals("token-monthly-trial", client.launchedFlows.single().offerToken)
+        }
+
+    @Test
+    fun `an unknown offer is unavailable and never falls back to the base plan`() =
+        runTest {
+            client.productDetailsResults += billingResult(BillingResponseCode.OK) to listOf(premium)
+
+            val reply = billing.purchase({ activity }, monthly.copy(offerId = "gone"))
+
+            assertEquals(PurchaseReply(PurchaseResult.UNAVAILABLE, message = "offer_not_found"), reply)
+            assertTrue(client.launchedFlows.isEmpty())
+        }
+
+    @Test
+    fun `an offer of another base plan is not found`() =
+        runTest {
+            client.productDetailsResults += billingResult(BillingResponseCode.OK) to listOf(premium)
+
+            val reply = billing.purchase({ activity }, monthly.copy(basePlanId = "yearly", offerId = "trial"))
+
+            assertEquals(PurchaseReply(PurchaseResult.UNAVAILABLE, message = "offer_not_found"), reply)
+            assertTrue(client.launchedFlows.isEmpty())
+        }
+
+    @Test
+    fun `a promotionalOffer is ignored, and redeemCode is unavailable`() =
+        runTest {
+            val request =
+                """{"productId":"premium","basePlanId":"monthly","obfuscatedAccountId":"a","promotionalOffer":""" +
+                    """{"offerId":"x","keyId":"k","nonce":"n","signature":"s","timestamp":1}}"""
+            client.productDetailsResults += billingResult(BillingResponseCode.OK) to listOf(premium)
+            val purchase = async { billing.answer("purchase", request) { activity } }
+            runCurrent()
+
+            assertEquals("token-monthly-base", client.launchedFlows.single().offerToken)
+            billing.onPurchasesUpdated(billingResult(BillingResponseCode.USER_CANCELED), null)
+            assertEquals("""{"result":"canceled"}""", purchase.await())
+            val connections = client.connectCalls
+            assertEquals("""{"result":"unavailable"}""", billing.answer("redeemCode", "{}") { activity })
+            assertEquals(connections, client.connectCalls)
         }
 
     @Test

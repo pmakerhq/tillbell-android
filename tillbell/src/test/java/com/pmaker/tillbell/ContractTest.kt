@@ -71,6 +71,27 @@ class ContractTest {
     }
 
     @Test
+    fun `offer request examples decode, and validate against their schemas`() {
+        assertValid("products.request.json", resource("examples/products.request.offer.json"))
+        assertValid("purchase.request.json", resource("examples/purchase.request.offer.json"))
+        assertValid("purchase.request.json", resource("examples/purchase.request.promotional_offer.json"))
+        assertValid("redeemCode.request.json", resource("examples/redeemCode.request.json"))
+        assertEquals(
+            ProductsRequest(listOf(Plan("premium", "monthly", "first-month-40"), Plan("premium", "yearly"))),
+            contractJson.decodeFromString<ProductsRequest>(resource("examples/products.request.offer.json")),
+        )
+        assertEquals(
+            PurchaseRequest("premium", "monthly", "6f1c2a8e-3b7d-4e59-9a0c-2d4f8b1e7c35", offerId = "first-month-40"),
+            contractJson.decodeFromString<PurchaseRequest>(resource("examples/purchase.request.offer.json")),
+        )
+        // The Apple-only promotionalOffer is ignored.
+        assertEquals(
+            "premium.monthly",
+            contractJson.decodeFromString<PurchaseRequest>(resource("examples/purchase.request.promotional_offer.json")).productId,
+        )
+    }
+
+    @Test
     fun `manage and unknown events get no reply`() =
         runTest {
             assertNull(billing.answer("manage", resource("examples/manage.request.json"), activity = { null }))
@@ -121,6 +142,24 @@ class ContractTest {
             assertValid("products.reply.json", answer("products", resource("examples/products.request.json")))
             assertValid("products.reply.json", answer("products", """{"plans":[]}"""))
             assertValid("products.reply.json", answer("products", "not json"))
+        }
+
+    @Test
+    fun `products with an offer matches the contract example`() =
+        runTest {
+            val offers =
+                productDetails(
+                    "premium",
+                    TestOffer("monthly", listOf("€4.99")),
+                    TestOffer("monthly", listOf("€2.99", "€4.99"), offerId = "first-month-40"),
+                    TestOffer("yearly", listOf("€49.99")),
+                )
+            client.productDetailsResults += billingResult(BillingResponseCode.OK) to listOf(offers)
+
+            val reply = answer("products", resource("examples/products.request.offer.json"))
+
+            assertValid("products.reply.json", reply)
+            assertSameJson(resource("examples/products.reply.offer.json"), reply)
         }
 
     // purchase
@@ -194,6 +233,30 @@ class ContractTest {
                 assertTrue(it, it.contains("\"result\":\"error\""))
             }
             assertTrue(client.launchedFlows.isEmpty())
+        }
+
+    @Test
+    fun `an offer not found matches the contract example, and the request launches nothing`() =
+        runTest {
+            client.productDetailsResults += billingResult(BillingResponseCode.OK) to listOf(premium)
+
+            val reply = answer("purchase", resource("examples/purchase.request.offer.json"))
+
+            assertValid("purchase.reply.json", reply)
+            assertSameJson(resource("examples/purchase.reply.offer_not_found.json"), reply)
+            assertTrue(client.launchedFlows.isEmpty())
+        }
+
+    // redeemCode
+
+    @Test
+    fun `redeemCode replies unavailable, as the contract example`() =
+        runTest {
+            val reply = answer("redeemCode", resource("examples/redeemCode.request.json"))
+
+            assertValid("redeemCode.reply.json", reply)
+            assertSameJson(resource("examples/redeemCode.reply.unavailable.json"), reply)
+            assertEquals(0, client.connectCalls)
         }
 
     // restore

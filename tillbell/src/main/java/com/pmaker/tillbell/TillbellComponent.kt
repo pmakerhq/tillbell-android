@@ -27,7 +27,7 @@ import kotlinx.serialization.json.Json
  * )
  * ```
  *
- * It answers the page's `products`, `purchase`, `restore` and `externalOffer` messages, always,
+ * It answers the page's `products`, `purchase`, `restore`, `redeemCode` and `externalOffer` messages, always,
  * including on errors, and opens the Play subscriptions page on `manage`. It reports what Google Play says
  * and never acknowledges a purchase: the server verifies and acknowledges it.
  *
@@ -83,7 +83,7 @@ public class TillbellComponent(
 internal val contractJson = Json { ignoreUnknownKeys = true }
 
 /**
- * The JSON reply to a `products`, `purchase`, `restore` or `externalOffer` message, or null for
+ * The JSON reply to a `products`, `purchase`, `restore`, `redeemCode` or `externalOffer` message, or null for
  * messages that get no reply. Malformed requests and unexpected failures get an `error` reply,
  * so the page never waits forever. [activity] is the Activity to show the purchase sheet or
  * Google's external offer screen on, if any.
@@ -108,6 +108,7 @@ internal suspend fun TillbellBilling.answer(
                 contractJson.encodeToString(reply)
             }
             "restore" -> contractJson.encodeToString(restore())
+            "redeemCode" -> contractJson.encodeToString(redeemCode())
             "externalOffer" -> {
                 val reply =
                     decodeOrNull<ExternalOfferRequest>(jsonData)?.let { externalOffer(activity, it) }
@@ -131,6 +132,7 @@ private fun errorReply(
         "products" -> contractJson.encodeToString(ProductsReply(QueryResult.ERROR, message = message))
         "purchase" -> contractJson.encodeToString(PurchaseReply(PurchaseResult.ERROR, message = message))
         "restore" -> contractJson.encodeToString(RestoreReply(QueryResult.ERROR, message = message))
+        "redeemCode" -> contractJson.encodeToString(RedeemReply(RedeemResult.ERROR, message = message))
         "externalOffer" -> contractJson.encodeToString(ExternalOfferReply(ExternalOfferResult.ERROR, message = message))
         else -> null
     }
