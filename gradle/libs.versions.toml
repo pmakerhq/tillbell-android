@@ -6,7 +6,7 @@ kotlin = "2.4.21"
 # Hotwire Native Android. Its core artifact sets the minimum SDK of this library (28).
 hotwire = "1.4.1"
 # Google Play Billing Library.
-billing = "9.1.0"
+billing = "9.2.1"
 coroutines = "1.11.0"
 kotlinxSerialization = "1.13.0"
 ktlintGradle = "14.2.0"
