@@ -14,7 +14,7 @@ ktlintGradle = "14.2.0"
 mavenPublish = "0.37.0"
 junit = "4.13.2"
 # Real org.json implementation for unit tests: Play Billing parses ProductDetails and Purchase with it.
-orgJson = "20260814"
+orgJson = "20261213"
 jsonSchemaValidator = "3.0.9"
 androidxTestRunner = "1.7.0"
 
